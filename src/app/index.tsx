@@ -3,6 +3,8 @@ import * as Location from "expo-location";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { useLiveSpeed } from "@/hooks/use-live-speed";
+
 import { ensureAnonymousUser, supabase } from "@/lib/supabase";
 
 export default function App() {
@@ -11,6 +13,7 @@ export default function App() {
   const [isRestoring, setIsRestoring] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { speedKmh, errorMessage: speedError } = useLiveSpeed(isStarted);
 
   useEffect(() => {
     let isMounted = true;
@@ -141,6 +144,12 @@ export default function App() {
         </View>
       </View>
 
+      {isStarted ? (
+        <Text style={styles.speedText}>
+          {speedKmh === null ? "-- km/h" : `${Math.round(speedKmh)} km/h`}
+        </Text>
+      ) : null}
+
       <View style={styles.buttonContainer}>
         <Pressable
           accessibilityRole="button"
@@ -166,6 +175,9 @@ export default function App() {
           <Text accessibilityLiveRegion="polite" style={styles.errorText}>
             {errorMessage}
           </Text>
+        ) : null}
+        {speedError ? (
+           <Text style={styles.errorText}>{speedError}</Text>
         ) : null}
       </View>
     </View>
@@ -204,6 +216,12 @@ const styles = StyleSheet.create({
   },
   circleText: {
     color: '#27F587',
+  },
+  speedText: {
+    color: "white",
+    fontSize: 32,
+    fontWeight: "bold",
+    marginBottom: 24,
   },
   buttonContainer: {
     alignItems: "center",
