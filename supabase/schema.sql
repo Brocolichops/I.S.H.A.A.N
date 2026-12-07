@@ -86,3 +86,58 @@ from public.driver_sessions;
 
 revoke all on public.driver_sessions_readable from anon, authenticated;
 grant select on public.driver_sessions_readable to authenticated;
+
+create table if not exists public.user_vehicles (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  year smallint check (year between 1886 and 2200),
+  make text not null check (length(btrim(make)) between 1 and 80),
+  model text not null check (length(btrim(model)) between 1 and 80),
+  trim text check (trim is null or length(trim) <= 80),
+  color text check (color is null or length(color) <= 50),
+  license_plate text check (license_plate is null or length(license_plate) <= 32),
+  vin text check (vin is null or length(vin) <= 32),
+  odometer_km integer check (odometer_km is null or odometer_km >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_vehicles
+  drop constraint if exists user_vehicles_user_id_key;
+
+create index if not exists user_vehicles_user_created_at_idx
+  on public.user_vehicles (user_id, created_at);
+
+alter table public.user_vehicles enable row level security;
+
+revoke all on table public.user_vehicles from anon, authenticated;
+grant select, insert, update, delete on table public.user_vehicles to authenticated;
+
+drop policy if exists user_vehicles_select_own on public.user_vehicles;
+create policy user_vehicles_select_own
+  on public.user_vehicles
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_insert_own on public.user_vehicles;
+create policy user_vehicles_insert_own
+  on public.user_vehicles
+  for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_update_own on public.user_vehicles;
+create policy user_vehicles_update_own
+  on public.user_vehicles
+  for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_delete_own on public.user_vehicles;
+create policy user_vehicles_delete_own
+  on public.user_vehicles
+  for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
