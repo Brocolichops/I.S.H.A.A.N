@@ -86,3 +86,54 @@ from public.driver_sessions;
 
 revoke all on public.driver_sessions_readable from anon, authenticated;
 grant select on public.driver_sessions_readable to authenticated;
+
+create table if not exists public.driving_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  session_id uuid not null
+    references public.driver_sessions (id) on delete cascade,
+  event_type text not null
+    check (event_type in ('harsh_braking', 'rapid_acceleration', 'speeding')),
+  occurred_at timestamptz not null default now(),
+  latitude double precision not null
+    check (latitude between -90 and 90),
+  longitude double precision not null
+    check (longitude between -180 and 180),
+  speed_kmh double precision
+    check (speed_kmh >= 0),
+  speed_change_kmh double precision,
+  speed_limit_kmh double precision
+    check (speed_limit_kmh > 0),
+  duration_seconds integer
+    check (duration_seconds >= 0)
+);
+
+create index if not exists driving_events_session_occurred_at_idx
+  on public.driving_events (session_id, occurred_at);
+
+alter table public.driving_events enable row level security;
+
+revoke all on table public.driving_events from anon, authenticated;
+grant select, insert on table public.driving_events to authenticated;
+
+drop policy if exists driving_events_select_own on public.driving_events;
+create policy driving_events_select_own
+  on public.driving_events
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists driving_events_insert_own on public.driving_events;
+create policy driving_events_insert_own
+  on public.driving_events
+  for insert
+  to authenticated
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1
+      from public.driver_sessions s
+      where s.id = session_id
+        and s.user_id = (select auth.uid())
+    )
+  );

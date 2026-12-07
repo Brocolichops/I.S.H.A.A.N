@@ -1,0 +1,150 @@
+import type { SpeedReading } from "@/hooks/use-live-speed";
+import { supabase } from "@/lib/supabase";
+
+// A change of this many km/h counts as harsh braking or rapid acceleration
+const SPEED_CHANGE_KMH = 10;
+
+// How far back to look when comparing speeds
+const WINDOW_MS = 2000;
+
+// Small extra time so a reading 2.1 s old still counts
+const WINDOW_SLACK_MS = 500;
+
+// Wait this long before saving the same kind of event again
+const COOLDOWN_MS = 5000;
+
+export type DrivingEventType =
+  | "harsh_braking"
+  | "rapid_acceleration"
+  | "speeding";
+
+export type DrivingEvent = {
+  type: DrivingEventType;
+  occurredAt: Date;
+  latitude: number;
+  longitude: number;
+  speedKmh: number;
+  speedChangeKmh: number | null;
+  speedLimitKmh: number | null;
+  durationSeconds: number | null;
+};
+
+type TimedSpeed = {
+  timestamp: number;
+  speedKmh: number;
+};
+
+// Watches speed readings and spots sudden speed changes
+export class SpeedChangeDetector {
+  private rawSpeeds: TimedSpeed[] = [];
+  private smoothedSpeeds: TimedSpeed[] = [];
+  private lastEventTime: Partial<Record<DrivingEventType, number>> = {};
+
+  reset() {
+    this.rawSpeeds = [];
+    this.smoothedSpeeds = [];
+    this.lastEventTime = {};
+  }
+
+  // Returns an event if this reading finishes a sudden change, or null
+  check(reading: SpeedReading): DrivingEvent | null {
+    const now = reading.sample.timestamp;
+
+    // Average the last two readings to calm down GPS wobble
+    this.rawSpeeds.push({ timestamp: now, speedKmh: reading.speedKmh });
+    this.rawSpeeds = this.rawSpeeds.slice(-2);
+    const smoothed =
+      this.rawSpeeds.reduce((sum, item) => sum + item.speedKmh, 0) /
+      this.rawSpeeds.length;
+
+    // Keep only the readings inside the time window
+    this.smoothedSpeeds.push({ timestamp: now, speedKmh: smoothed });
+    this.smoothedSpeeds = this.smoothedSpeeds.filter(
+      (item) => now - item.timestamp <= WINDOW_MS + WINDOW_SLACK_MS,
+    );
+
+    const highest = Math.max(...this.smoothedSpeeds.map((s) => s.speedKmh));
+    const lowest = Math.min(...this.smoothedSpeeds.map((s) => s.speedKmh));
+
+    let type: DrivingEventType | null = null;
+    let change = 0;
+
+    if (highest - smoothed >= SPEED_CHANGE_KMH) {
+      type = "harsh_braking";
+      change = smoothed - highest;
+    } else if (smoothed - lowest >= SPEED_CHANGE_KMH) {
+      type = "rapid_acceleration";
+      change = smoothed - lowest;
+    }
+
+    if (type === null || !this.isCooledDown(type, now)) {
+      return null;
+    }
+
+    this.lastEventTime[type] = now;
+
+    // Start fresh so one stop is not counted twice
+    this.smoothedSpeeds = [{ timestamp: now, speedKmh: smoothed }];
+
+    return {
+      type,
+      occurredAt: new Date(now),
+      latitude: reading.sample.latitude,
+      longitude: reading.sample.longitude,
+      speedKmh: smoothed,
+      speedChangeKmh: change,
+      speedLimitKmh: null,
+      durationSeconds: null,
+    };
+  }
+
+  private isCooledDown(type: DrivingEventType, now: number): boolean {
+    const last = this.lastEventTime[type];
+    return last === undefined || now - last >= COOLDOWN_MS;
+  }
+}
+
+// Saves one event to the driving_events table for the current trip
+export async function saveDrivingEvent(
+  sessionId: string,
+  event: DrivingEvent,
+): Promise<void> {
+  const { data, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) {
+    throw sessionError;
+  }
+
+  const userId = data.session?.user.id;
+  if (!userId) {
+    throw new Error("No signed in user was found.");
+  }
+
+  const { error } = await supabase.from("driving_events").insert({
+    user_id: userId,
+    session_id: sessionId,
+    event_type: event.type,
+    occurred_at: event.occurredAt.toISOString(),
+    latitude: event.latitude,
+    longitude: event.longitude,
+    speed_kmh: Math.max(0, event.speedKmh),
+    speed_change_kmh: event.speedChangeKmh,
+    speed_limit_kmh: event.speedLimitKmh,
+    duration_seconds: event.durationSeconds,
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+// Short text for showing an event on screen
+export function describeDrivingEvent(event: DrivingEvent): string {
+  switch (event.type) {
+    case "harsh_braking":
+      return `Harsh braking: ${Math.round(Math.abs(event.speedChangeKmh ?? 0))} km/h drop`;
+    case "rapid_acceleration":
+      return `Rapid acceleration: ${Math.round(event.speedChangeKmh ?? 0)} km/h rise`;
+    case "speeding":
+      return "Speeding";
+  }
+}

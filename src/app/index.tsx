@@ -1,9 +1,14 @@
 import * as Location from "expo-location";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { useLiveSpeed } from "@/hooks/use-live-speed";
+import { useLiveSpeed, type SpeedReading } from "@/hooks/use-live-speed";
+import {
+  describeDrivingEvent,
+  saveDrivingEvent,
+  SpeedChangeDetector,
+} from "@/lib/driving-events";
 
 import { useAuth } from "@/lib/auth";
 import { getUserId, supabase } from "@/lib/supabase";
@@ -15,7 +20,37 @@ export default function App() {
   const [isRestoring, setIsRestoring] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { speedKmh, errorMessage: speedError } = useLiveSpeed(isStarted);
+  const [lastEventText, setLastEventText] = useState<string | null>(null);
+  const detector = useRef(new SpeedChangeDetector());
+
+  // Check each speed reading for sudden changes and save any events
+  const handleSpeedReading = (reading: SpeedReading) => {
+    if (!activeSessionId) {
+      return;
+    }
+
+    const event = detector.current.check(reading);
+    if (!event) {
+      return;
+    }
+
+    setLastEventText(describeDrivingEvent(event));
+    saveDrivingEvent(activeSessionId, event).catch((error) => {
+      console.warn("Unable to save a driving event:", error);
+      setLastEventText(`Event not saved: ${getErrorMessage(error)}`);
+    });
+  };
+
+  const { speedKmh, errorMessage: speedError } = useLiveSpeed(
+    isStarted,
+    handleSpeedReading,
+  );
+
+  // Start each trip with a clean detector
+  useEffect(() => {
+    detector.current.reset();
+    setLastEventText(null);
+  }, [isStarted]);
 
   useEffect(() => {
     let isMounted = true;
@@ -169,6 +204,10 @@ const handleSignOut = async () => {
           {speedKmh === null ? "-- km/h" : `${Math.round(speedKmh)} km/h`}
         </Text>
       ) : null}
+      
+      {isStarted && lastEventText ? (
+        <Text style={styles.eventText}>{lastEventText}</Text>
+      ) : null}
 
       <View style={styles.buttonContainer}>
         <Pressable
@@ -254,6 +293,12 @@ signOutText: { color: "#27B4F5", fontSize: 14, fontWeight: "600" },
     fontSize: 32,
     fontWeight: "bold",
     marginBottom: 24,
+  },
+    eventText: {
+    color: "#FFC107",
+    fontSize: 16,
+    marginBottom: 16,
+    textAlign: "center",
   },
   buttonContainer: {
     alignItems: "center",
