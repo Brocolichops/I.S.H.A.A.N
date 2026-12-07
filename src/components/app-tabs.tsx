@@ -27,6 +27,11 @@ export default function AppTabs() {
           md="history"
         />
       </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="vehicle">
+        <NativeTabs.Trigger.Label>My Vehicle</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="car" md="directions_car" />
+      </NativeTabs.Trigger>
     </NativeTabs>
   );
 }

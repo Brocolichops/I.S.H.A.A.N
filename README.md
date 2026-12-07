@@ -43,6 +43,12 @@ and caches successful lookups on the device. If a place name cannot be resolved,
 the coordinates remain visible as a fallback. Place-name lookup is not available
 in the web version.
 
+The My Vehicle tab lets each signed-in user add, view, update, and delete multiple
+vehicle profiles. It stores vehicle details in `public.user_vehicles`; row-level
+security limits each profile to its owner. Run the updated `supabase/schema.sql`
+to create the table and policies or migrate an existing table to allow multiple
+vehicles.
+
 In the output, you'll find options to open the app in a
 
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)
