@@ -3,6 +3,8 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { useLiveSpeed } from "@/hooks/use-live-speed";
+
 import { useAuth } from "@/lib/auth";
 import { getUserId, supabase } from "@/lib/supabase";
 
@@ -13,6 +15,7 @@ export default function App() {
   const [isRestoring, setIsRestoring] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { speedKmh, errorMessage: speedError } = useLiveSpeed(isStarted);
 
   useEffect(() => {
     let isMounted = true;
@@ -161,6 +164,12 @@ const handleSignOut = async () => {
         </View>
       </View>
 
+      {isStarted ? (
+        <Text style={styles.speedText}>
+          {speedKmh === null ? "-- km/h" : `${Math.round(speedKmh)} km/h`}
+        </Text>
+      ) : null}
+
       <View style={styles.buttonContainer}>
         <Pressable
           accessibilityRole="button"
@@ -186,6 +195,9 @@ const handleSignOut = async () => {
           <Text accessibilityLiveRegion="polite" style={styles.errorText}>
             {errorMessage}
           </Text>
+        ) : null}
+        {speedError ? (
+           <Text style={styles.errorText}>{speedError}</Text>
         ) : null}
       </View>
     </View>
@@ -236,6 +248,12 @@ signOutText: { color: "#27B4F5", fontSize: 14, fontWeight: "600" },
   },
   circleText: {
     color: '#27F587',
+  },
+  speedText: {
+    color: "white",
+    fontSize: 32,
+    fontWeight: "bold",
+    marginBottom: 24,
   },
   buttonContainer: {
     alignItems: "center",
