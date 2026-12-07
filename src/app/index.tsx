@@ -8,7 +8,10 @@ import {
   describeDrivingEvent,
   saveDrivingEvent,
   SpeedChangeDetector,
+  SpeedingTracker,
+  type DrivingEvent,
 } from "@/lib/driving-events";
+import { SpeedLimitLookup } from "@/lib/speed-limit";
 
 import { useAuth } from "@/lib/auth";
 import { getUserId, supabase } from "@/lib/supabase";
@@ -21,24 +24,48 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastEventText, setLastEventText] = useState<string | null>(null);
-  const detector = useRef(new SpeedChangeDetector());
+   const detector = useRef(new SpeedChangeDetector());
+  const speedingTracker = useRef(new SpeedingTracker());
+  const speedLimitLookup = useRef(new SpeedLimitLookup());
+  const [speedLimitKmh, setSpeedLimitKmh] = useState<number | null>(null);
+  const [speedingSeconds, setSpeedingSeconds] = useState(0);
 
-  // Check each speed reading for sudden changes and save any events
+  // Shows an event on screen and saves it to Supabase
+  const recordEvent = (sessionId: string, event: DrivingEvent) => {
+    setLastEventText(describeDrivingEvent(event));
+
+    const duration = event.durationSeconds;
+    if (event.type === "speeding" && duration !== null) {
+      setSpeedingSeconds((total) => total + duration);
+    }
+
+    saveDrivingEvent(sessionId, event).catch((error) => {
+      console.warn("Unable to save a driving event:", error);
+      setLastEventText(`Event not saved: ${getErrorMessage(error)}`);
+    });
+  };
+
+  // Check each speed reading for events and save any that happen
   const handleSpeedReading = (reading: SpeedReading) => {
     if (!activeSessionId) {
       return;
     }
 
-    const event = detector.current.check(reading);
-    if (!event) {
-      return;
+    // Look up the limit for the road the car is on
+    speedLimitLookup.current.update(reading.sample, setSpeedLimitKmh);
+
+    const changeEvent = detector.current.check(reading);
+    if (changeEvent) {
+      recordEvent(activeSessionId, changeEvent);
     }
 
-    setLastEventText(describeDrivingEvent(event));
-    saveDrivingEvent(activeSessionId, event).catch((error) => {
-      console.warn("Unable to save a driving event:", error);
-      setLastEventText(`Event not saved: ${getErrorMessage(error)}`);
-    });
+    const speedingEvent = speedingTracker.current.check(
+      reading,
+      speedLimitLookup.current.getLimitKmh(),
+    );
+    if (speedingEvent) {
+      recordEvent(activeSessionId, speedingEvent);
+    }
   };
 
   const { speedKmh, errorMessage: speedError } = useLiveSpeed(
@@ -46,10 +73,14 @@ export default function App() {
     handleSpeedReading,
   );
 
-  // Start each trip with a clean detector
+    // Start each trip with a clean detector
   useEffect(() => {
     detector.current.reset();
+    speedingTracker.current.reset();
+    speedLimitLookup.current.reset();
     setLastEventText(null);
+    setSpeedLimitKmh(null);
+    setSpeedingSeconds(0);
   }, [isStarted]);
 
   useEffect(() => {
@@ -138,6 +169,13 @@ export default function App() {
       } else {
         if (!activeSessionId) {
           throw new Error("No active session was found to stop.");
+          }
+
+          
+        // Save any speeding that was still going when the trip stopped
+        const openSpeeding = speedingTracker.current.finish();
+        if (openSpeeding) {
+          recordEvent(activeSessionId, openSpeeding);
         }
 
         const { error } = await supabase
@@ -204,7 +242,19 @@ const handleSignOut = async () => {
           {speedKmh === null ? "-- km/h" : `${Math.round(speedKmh)} km/h`}
         </Text>
       ) : null}
-      
+
+
+            {isStarted ? (
+        <Text style={styles.limitText}>
+          {speedLimitKmh === null
+            ? "Limit: unknown"
+            : `Limit: ${Math.round(speedLimitKmh)} km/h`}
+          {speedingSeconds > 0
+            ? `  |  Speeding: ${formatSpeedingTime(speedingSeconds)}`
+            : ""}
+        </Text>
+      ) : null}
+
       {isStarted && lastEventText ? (
         <Text style={styles.eventText}>{lastEventText}</Text>
       ) : null}
@@ -241,6 +291,14 @@ const handleSignOut = async () => {
       </View>
     </View>
   );
+}
+
+
+// Shows seconds as "1 min 20 s" or "45 s"
+function formatSpeedingTime(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes} min ${seconds} s` : `${seconds} s`;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -294,6 +352,13 @@ signOutText: { color: "#27B4F5", fontSize: 14, fontWeight: "600" },
     fontWeight: "bold",
     marginBottom: 24,
   },
+
+    limitText: {
+    color: "#9CA3AF",
+    fontSize: 14,
+    marginBottom: 16,
+  },
+
     eventText: {
     color: "#FFC107",
     fontSize: 16,
