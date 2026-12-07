@@ -9,6 +9,9 @@ const UPDATE_INTERVAL_MS = 1000;
 // Ignore pairs of points that are too far apart in time
 const MAX_GAP_MS = 5000;
 
+// Skip readings that might be more than this many meters off
+const MAX_ACCURACY_METERS = 20;
+
 export type SpeedReading = {
     sample: LocationSample;
     speedKmh: number;
@@ -43,6 +46,11 @@ export function useLiveSpeed(
                 timestamp: location.timestamp,
                 accuracy: location.coords.accuracy,
             };
+
+            // A bad reading could make it look like the car jumped
+            if (sample.accuracy !== null && sample.accuracy > MAX_ACCURACY_METERS) {
+                return;
+            }
 
             const previous = lastSample.current;
             lastSample.current = sample;
