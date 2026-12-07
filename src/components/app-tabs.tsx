@@ -28,6 +28,11 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
+      <NativeTabs.Trigger name="rating">
+        <NativeTabs.Trigger.Label>Rating</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="star.fill" md="star" />
+      </NativeTabs.Trigger>
+
       <NativeTabs.Trigger name="vehicle">
         <NativeTabs.Trigger.Label>My Vehicle</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="car" md="directions_car" />

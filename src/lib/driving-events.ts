@@ -29,6 +29,35 @@ export type DrivingEvent = {
   durationSeconds: number | null;
 };
 
+const EVENT_PENALTIES: Record<DrivingEventType, number> = {
+  harsh_braking: 1.2,
+  rapid_acceleration: 0.6,
+  speeding: 2,
+};
+
+export function getDrivingEventPenalty(eventType: DrivingEventType): number {
+  return EVENT_PENALTIES[eventType];
+}
+
+export function applyDrivingEventPenalty(
+  rating: number,
+  eventType: DrivingEventType,
+): number {
+  return Math.max(
+    0,
+    Math.round((rating - getDrivingEventPenalty(eventType)) * 10) / 10,
+  );
+}
+
+export function calculateDriverRating(
+  events: readonly Pick<DrivingEvent, "type">[],
+): number {
+  return events.reduce(
+    (rating, event) => applyDrivingEventPenalty(rating, event.type),
+    100,
+  );
+}
+
 type TimedSpeed = {
   timestamp: number;
   speedKmh: number;

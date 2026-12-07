@@ -5,6 +5,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useLiveSpeed, type SpeedReading } from "@/hooks/use-live-speed";
 import {
+  applyDrivingEventPenalty,
+  calculateDriverRating,
   describeDrivingEvent,
   saveDrivingEvent,
   SpeedChangeDetector,
@@ -19,6 +21,7 @@ export default function App() {
   const [isLocating, setIsLocating] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [driverRating, setDriverRating] = useState(100);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastEventText, setLastEventText] = useState<string | null>(null);
   const detector = useRef(new SpeedChangeDetector());
@@ -35,10 +38,16 @@ export default function App() {
     }
 
     setLastEventText(describeDrivingEvent(event));
-    saveDrivingEvent(activeSessionId, event).catch((error) => {
-      console.warn("Unable to save a driving event:", error);
-      setLastEventText(`Event not saved: ${getErrorMessage(error)}`);
-    });
+    saveDrivingEvent(activeSessionId, event)
+      .then(() => {
+        setDriverRating((rating) =>
+          applyDrivingEventPenalty(rating, event.type),
+        );
+      })
+      .catch((error) => {
+        console.warn("Unable to save a driving event:", error);
+        setLastEventText(`Event not saved: ${getErrorMessage(error)}`);
+      });
   };
 
   const { speedKmh, errorMessage: speedError } = useLiveSpeed(
@@ -58,22 +67,67 @@ export default function App() {
     const restoreActiveSession = async () => {
       try {
         const userId = await getUserId();
-        const { data, error } = await supabase
-          .from("driver_sessions")
-          .select("id")
-          .eq("user_id", userId)
-          .is("stopped_at", null)
-          .order("started_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const { data: activeSession, error: activeSessionError } =
+          await supabase
+            .from("driver_sessions")
+            .select("id")
+            .eq("user_id", userId)
+            .is("stopped_at", null)
+            .order("started_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
 
-        if (error) {
-          throw error;
+        if (activeSessionError) {
+          throw activeSessionError;
+        }
+
+        let ratingSession = activeSession;
+        if (!ratingSession) {
+          const { data: latestSession, error: latestSessionError } =
+            await supabase
+              .from("driver_sessions")
+              .select("id")
+              .eq("user_id", userId)
+              .order("started_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+          if (latestSessionError) {
+            throw latestSessionError;
+          }
+          ratingSession = latestSession;
         }
 
         if (isMounted) {
-          setActiveSessionId(data?.id ?? null);
-          setIsStarted(data !== null);
+          setActiveSessionId(activeSession?.id ?? null);
+          setDriverRating(100);
+        }
+
+        let restoredRating = 100;
+        let ratingError: string | null = null;
+        if (ratingSession) {
+          const { data: events, error: eventsError } = await supabase
+            .from("driving_events")
+            .select("event_type")
+            .eq("session_id", ratingSession.id);
+
+          if (eventsError) {
+            ratingError = eventsError.message;
+          } else {
+            restoredRating = calculateDriverRating(
+              (events ?? []).map((event) => ({ type: event.event_type })),
+            );
+          }
+        }
+
+        if (isMounted) {
+          setDriverRating(restoredRating);
+          setIsStarted(activeSession !== null);
+          if (ratingError) {
+            setErrorMessage(
+              `Unable to restore the trip rating: ${ratingError}`,
+            );
+          }
         }
       } catch (error) {
         if (isMounted) {
@@ -134,6 +188,7 @@ export default function App() {
         }
 
         setActiveSessionId(data.id);
+        setDriverRating(100);
         setIsStarted(true);
       } else {
         if (!activeSessionId) {
@@ -194,8 +249,8 @@ const handleSignOut = async () => {
 
       <View style={styles.circleContainer}>
         <View style={styles.circle}>
-          <Text style={styles.circleRatingText}>96</Text>
-          <Text style={styles.circleText}>Driver Rating</Text>
+          <Text style={styles.circleRatingText}>{driverRating.toFixed(1)}</Text>
+          <Text style={styles.circleText}>Trip Driver Rating</Text>
         </View>
       </View>
 
