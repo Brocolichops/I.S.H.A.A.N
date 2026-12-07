@@ -1,15 +1,15 @@
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import {
-    ActivityIndicator,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -22,6 +22,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function AuthScreen() {
   const [mode, setMode] = useState<Mode>("sign-in");
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -40,6 +41,7 @@ export function AuthScreen() {
   };
 
   const validate = (): string | null => {
+    if (isSignUp && !fullName.trim()) return "Enter your full name.";
     if (!EMAIL_PATTERN.test(email.trim())) return "Enter a valid email address.";
     if (!password) return "Enter your password.";
     if (isSignUp) {
@@ -72,6 +74,7 @@ export function AuthScreen() {
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
+                    options: { data: { full_name: fullName.trim() } },
         });
         if (error) throw error;
 
@@ -115,6 +118,23 @@ export function AuthScreen() {
           </Text>
 
           <View style={styles.form}>
+                        {isSignUp ? (
+              <>
+                <Text style={styles.label}>Full name</Text>
+                <TextInput
+                  autoCapitalize="words"
+                  autoComplete="name"
+                  editable={!isSubmitting}
+                  maxLength={100}
+                  onChangeText={setFullName}
+                  placeholder="Your full name"
+                  placeholderTextColor="#6B7280"
+                  style={styles.input}
+                  textContentType="name"
+                  value={fullName}
+                />
+              </>
+            ) : null}
             <Text style={styles.label}>Email</Text>
             <TextInput
               autoCapitalize="none"
