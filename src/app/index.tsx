@@ -1,11 +1,21 @@
 import * as Location from "expo-location";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedProps,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import Svg, { Circle } from "react-native-svg";
 
 import { useLiveSpeed, type SpeedReading } from "@/hooks/use-live-speed";
 import {
+  applyDrivingEventPenalty,
+  calculateAverageDriverRating,
   describeDrivingEvent,
+  loadTripRatings,
   saveDrivingEvent,
   SpeedChangeDetector,
   SpeedingTracker,
@@ -16,15 +26,67 @@ import { SpeedLimitLookup } from "@/lib/speed-limit";
 import { useAuth } from "@/lib/auth";
 import { getUserId, supabase } from "@/lib/supabase";
 
+const RATING_RING_SIZE = 350;
+const RATING_RING_STROKE = 10;
+const RATING_RING_RADIUS = (RATING_RING_SIZE - RATING_RING_STROKE) / 2;
+const RATING_RING_CIRCUMFERENCE = 2 * Math.PI * RATING_RING_RADIUS;
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+function getRatingColor(rating: number): string {
+  const clampedRating = Math.max(0, Math.min(100, rating));
+  const lowerRating = clampedRating <= 50 ? 0 : 50;
+  const upperRating = lowerRating + 50;
+  const lowerColor = lowerRating === 0 ? [229, 57, 53] : [255, 193, 7];
+  const upperColor = lowerRating === 0 ? [255, 193, 7] : [39, 245, 135];
+  const progress = (clampedRating - lowerRating) / (upperRating - lowerRating);
+  const channels = lowerColor.map((channel, index) =>
+    Math.round(channel + (upperColor[index] - channel) * progress),
+  );
+
+  return `rgb(${channels.join(", ")})`;
+}
+
 export default function App() {
   const { session, signOut } = useAuth();
   const [isStarted, setIsStarted] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [tripRatings, setTripRatings] = useState<Record<string, number>>({});
+  const [areTripRatingsLoaded, setAreTripRatingsLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastEventText, setLastEventText] = useState<string | null>(null);
-   const detector = useRef(new SpeedChangeDetector());
+  const detector = useRef(new SpeedChangeDetector());
+  const driverRating = useMemo(
+    () => calculateAverageDriverRating(Object.values(tripRatings)),
+    [tripRatings],
+  );
+  const tripCount = Object.keys(tripRatings).length;
+  const ratingColor = getRatingColor(driverRating);
+  const animatedRating = useSharedValue(0);
+  const hasRestoredInitialRating = useRef(false);
+  const ratingRingAnimatedProps = useAnimatedProps(() => ({
+    strokeDashoffset:
+      RATING_RING_CIRCUMFERENCE * (1 - animatedRating.value / 100),
+  }));
+
+  useEffect(() => {
+    if (!areTripRatingsLoaded) {
+      return;
+    }
+
+    if (!hasRestoredInitialRating.current) {
+      animatedRating.value = driverRating;
+      hasRestoredInitialRating.current = true;
+      return;
+    }
+
+    animatedRating.value = withTiming(driverRating, {
+      duration: 1200,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [areTripRatingsLoaded, animatedRating, driverRating]);
+
   const speedingTracker = useRef(new SpeedingTracker());
   const speedLimitLookup = useRef(new SpeedLimitLookup());
   const [speedLimitKmh, setSpeedLimitKmh] = useState<number | null>(null);
@@ -89,22 +151,43 @@ export default function App() {
     const restoreActiveSession = async () => {
       try {
         const userId = await getUserId();
-        const { data, error } = await supabase
-          .from("driver_sessions")
-          .select("id")
-          .eq("user_id", userId)
-          .is("stopped_at", null)
-          .order("started_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const { data: activeSession, error: activeSessionError } =
+          await supabase
+            .from("driver_sessions")
+            .select("id")
+            .eq("user_id", userId)
+            .is("stopped_at", null)
+            .order("started_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
 
-        if (error) {
-          throw error;
+        if (activeSessionError) {
+          throw activeSessionError;
         }
 
         if (isMounted) {
-          setActiveSessionId(data?.id ?? null);
-          setIsStarted(data !== null);
+          setActiveSessionId(activeSession?.id ?? null);
+        }
+
+        let restoredRatings: Record<string, number> = {};
+        let ratingError: string | null = null;
+        try {
+          restoredRatings = await loadTripRatings(userId);
+        } catch (error) {
+          ratingError = getErrorMessage(error);
+        }
+
+        if (isMounted) {
+          if (!ratingError) {
+            setTripRatings(restoredRatings);
+            setAreTripRatingsLoaded(true);
+          }
+          setIsStarted(activeSession !== null);
+          if (ratingError) {
+            setErrorMessage(
+              `Unable to load your average driver rating: ${ratingError}`,
+            );
+          }
         }
       } catch (error) {
         if (isMounted) {
@@ -165,6 +248,10 @@ export default function App() {
         }
 
         setActiveSessionId(data.id);
+        setTripRatings((currentRatings) => ({
+          ...currentRatings,
+          [data.id]: 100,
+        }));
         setIsStarted(true);
       } else {
         if (!activeSessionId) {
@@ -232,8 +319,39 @@ const handleSignOut = async () => {
 
       <View style={styles.circleContainer}>
         <View style={styles.circle}>
-          <Text style={styles.circleRatingText}>96</Text>
-          <Text style={styles.circleText}>Driver Rating</Text>
+          <Svg
+            height={RATING_RING_SIZE}
+            style={styles.ratingProgress}
+            viewBox={`0 0 ${RATING_RING_SIZE} ${RATING_RING_SIZE}`}
+            width={RATING_RING_SIZE}
+          >
+            <Circle
+              cx={RATING_RING_SIZE / 2}
+              cy={RATING_RING_SIZE / 2}
+              fill="none"
+              r={RATING_RING_RADIUS}
+              stroke="#26322C"
+              strokeWidth={RATING_RING_STROKE}
+            />
+            <AnimatedCircle
+              animatedProps={ratingRingAnimatedProps}
+              cx={RATING_RING_SIZE / 2}
+              cy={RATING_RING_SIZE / 2}
+              fill="none"
+              r={RATING_RING_RADIUS}
+              stroke={ratingColor}
+              strokeDasharray={RATING_RING_CIRCUMFERENCE}
+              strokeLinecap="round"
+              strokeWidth={RATING_RING_STROKE}
+            />
+          </Svg>
+          <Text style={[styles.circleRatingText, { color: ratingColor }]}>
+            {areTripRatingsLoaded ? driverRating.toFixed(1) : "--"}
+          </Text>
+          <Text style={styles.circleText}>Average Driver Rating</Text>
+          <Text style={styles.circleSubtext}>
+            Across {tripCount} {tripCount === 1 ? "trip" : "trips"}
+          </Text>
         </View>
       </View>
 
@@ -332,19 +450,27 @@ signOutText: { color: "#27B4F5", fontSize: 14, fontWeight: "600" },
     width: 350,
     height: 350,
     borderRadius: 175,
-    borderWidth: 10,
-    borderColor: "#27F587",
-    
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    position: "relative",
+  },
+  ratingProgress: {
+    left: 0,
+    position: "absolute",
+    top: 0,
+    transform: [{ rotate: "-90deg" }],
   },
   circleRatingText: {
-    color: '#27F587',
     fontWeight: 'bold',
-    fontSize: 50
+    fontSize: 50,
   },
   circleText: {
-    color: '#27F587',
+    color: "#FFFFFF",
+  },
+  circleSubtext: {
+    color: "#9CA3AF",
+    fontSize: 13,
+    marginTop: 6,
   },
   speedText: {
     color: "white",

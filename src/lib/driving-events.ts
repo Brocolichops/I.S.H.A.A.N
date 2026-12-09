@@ -12,6 +12,7 @@ const WINDOW_SLACK_MS = 500;
 
 // Wait this long before saving the same kind of event again
 const COOLDOWN_MS = 5000;
+const RATING_QUERY_PAGE_SIZE = 500;
 
 export type DrivingEventType =
   | "harsh_braking"
@@ -28,6 +29,106 @@ export type DrivingEvent = {
   speedLimitKmh: number | null;
   durationSeconds: number | null;
 };
+
+const EVENT_PENALTIES: Record<DrivingEventType, number> = {
+  harsh_braking: 1.2,
+  rapid_acceleration: 0.6,
+  speeding: 2,
+};
+
+export function getDrivingEventPenalty(eventType: DrivingEventType): number {
+  return EVENT_PENALTIES[eventType];
+}
+
+export function applyDrivingEventPenalty(
+  rating: number,
+  eventType: DrivingEventType,
+): number {
+  return Math.max(
+    0,
+    Math.round((rating - getDrivingEventPenalty(eventType)) * 10) / 10,
+  );
+}
+
+export function calculateDriverRating(
+  events: readonly Pick<DrivingEvent, "type">[],
+): number {
+  return events.reduce(
+    (rating, event) => applyDrivingEventPenalty(rating, event.type),
+    100,
+  );
+}
+
+export function calculateAverageDriverRating(
+  tripRatings: readonly number[],
+): number {
+  if (tripRatings.length === 0) {
+    return 100;
+  }
+
+  const total = tripRatings.reduce((sum, rating) => sum + rating, 0);
+  return Math.round((total / tripRatings.length) * 10) / 10;
+}
+
+export async function loadTripRatings(
+  userId: string,
+): Promise<Record<string, number>> {
+  const sessionIds: string[] = [];
+
+  for (let offset = 0; ; offset += RATING_QUERY_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("driver_sessions")
+      .select("id")
+      .eq("user_id", userId)
+      .order("started_at", { ascending: true })
+      .range(offset, offset + RATING_QUERY_PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    const page = data ?? [];
+    sessionIds.push(...page.map((session) => session.id));
+    if (page.length < RATING_QUERY_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  const ratings = new Map(sessionIds.map((sessionId) => [sessionId, 100]));
+  if (ratings.size === 0) {
+    return {};
+  }
+
+  for (let offset = 0; ; offset += RATING_QUERY_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("driving_events")
+      .select("session_id, event_type")
+      .eq("user_id", userId)
+      .order("occurred_at", { ascending: true })
+      .range(offset, offset + RATING_QUERY_PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    const page = data ?? [];
+    for (const event of page) {
+      const currentRating = ratings.get(event.session_id);
+      if (currentRating !== undefined) {
+        ratings.set(
+          event.session_id,
+          applyDrivingEventPenalty(currentRating, event.event_type),
+        );
+      }
+    }
+
+    if (page.length < RATING_QUERY_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return Object.fromEntries(ratings);
+}
 
 type TimedSpeed = {
   timestamp: number;
