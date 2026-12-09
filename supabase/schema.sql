@@ -116,6 +116,32 @@ grant select, insert, update, delete on table public.user_vehicles to authentica
 drop policy if exists user_vehicles_select_own on public.user_vehicles;
 create policy user_vehicles_select_own
   on public.user_vehicles
+  for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_insert_own on public.user_vehicles;
+create policy user_vehicles_insert_own
+  on public.user_vehicles
+  for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_update_own on public.user_vehicles;
+create policy user_vehicles_update_own
+  on public.user_vehicles
+  for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists user_vehicles_delete_own on public.user_vehicles;
+create policy user_vehicles_delete_own
+  on public.user_vehicles
+  for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
 create table if not exists public.driving_events (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -152,27 +178,6 @@ create policy driving_events_select_own
   to authenticated
   using ((select auth.uid()) = user_id);
 
-drop policy if exists user_vehicles_insert_own on public.user_vehicles;
-create policy user_vehicles_insert_own
-  on public.user_vehicles
-  for insert
-  to authenticated
-  with check ((select auth.uid()) = user_id);
-
-drop policy if exists user_vehicles_update_own on public.user_vehicles;
-create policy user_vehicles_update_own
-  on public.user_vehicles
-  for update
-  to authenticated
-  using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id);
-
-drop policy if exists user_vehicles_delete_own on public.user_vehicles;
-create policy user_vehicles_delete_own
-  on public.user_vehicles
-  for delete
-  to authenticated
-  using ((select auth.uid()) = user_id);
 drop policy if exists driving_events_insert_own on public.driving_events;
 create policy driving_events_insert_own
   on public.driving_events
