@@ -205,6 +205,70 @@ export class SpeedChangeDetector {
   }
 }
 
+// Speeding only counts when this many km/h over the limit
+const SPEEDING_MARGIN_KMH = 10;
+
+// Ignore speeding shorter than this, like a quick GPS blip
+const MIN_SPEEDING_SECONDS = 3;
+
+// Tracks stretches of driving over the speed limit
+export class SpeedingTracker {
+  private start: SpeedReading | null = null;
+  private lastTimestamp = 0;
+  private topSpeedKmh = 0;
+  private limitKmh = 0;
+
+  reset() {
+    this.start = null;
+    this.lastTimestamp = 0;
+    this.topSpeedKmh = 0;
+    this.limitKmh = 0;
+  }
+
+  // Returns an event when a speeding stretch ends, or null
+  check(reading: SpeedReading, limitKmh: number | null): DrivingEvent | null {
+    // Roads with no known limit are skipped, not counted as speeding
+    if (limitKmh === null || reading.speedKmh <= limitKmh + SPEEDING_MARGIN_KMH) {
+      return this.finish();
+    }
+
+    if (this.start === null) {
+      this.start = reading;
+      this.topSpeedKmh = 0;
+    }
+
+    this.lastTimestamp = reading.sample.timestamp;
+    this.topSpeedKmh = Math.max(this.topSpeedKmh, reading.speedKmh);
+    this.limitKmh = limitKmh;
+    return null;
+  }
+
+  // Ends any open stretch, for example when the trip stops
+  finish(): DrivingEvent | null {
+    const start = this.start;
+    this.start = null;
+    if (!start) {
+      return null;
+    }
+
+    const seconds = Math.round((this.lastTimestamp - start.sample.timestamp) / 1000);
+    if (seconds < MIN_SPEEDING_SECONDS) {
+      return null;
+    }
+
+    return {
+      type: "speeding",
+      occurredAt: new Date(start.sample.timestamp),
+      latitude: start.sample.latitude,
+      longitude: start.sample.longitude,
+      speedKmh: this.topSpeedKmh,
+      speedChangeKmh: null,
+      speedLimitKmh: this.limitKmh,
+      durationSeconds: seconds,
+    };
+  }
+}
+
 // Saves one event to the driving_events table for the current trip
 export async function saveDrivingEvent(
   sessionId: string,
@@ -246,6 +310,6 @@ export function describeDrivingEvent(event: DrivingEvent): string {
     case "rapid_acceleration":
       return `Rapid acceleration: ${Math.round(event.speedChangeKmh ?? 0)} km/h rise`;
     case "speeding":
-      return "Speeding";
+      return `Speeding: up to ${Math.round(event.speedKmh)} in a ${Math.round(event.speedLimitKmh ?? 0)} zone for ${event.durationSeconds ?? 0} s`;
   }
 }
